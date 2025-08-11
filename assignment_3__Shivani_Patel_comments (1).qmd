@@ -1,0 +1,488 @@
+# BINF690 Assignment 3 - Working with Data Science Packages
+
+
+> RYAN: General comments -- Overall this is a good assignment. You have successfully adapted the code examples from the book to solve these problems, and given a pretty good explanation. You just have a couple of small revisions. Overall, great work!
+
+
+```{python}
+import numpy as np
+import pandas as pd
+import scipy.stats as stats
+import seaborn as sns
+
+from statsmodels.stats.multicomp import pairwise_tukeyhsd
+from statsmodels.multivariate.pca import PCA
+
+pd.set_option("display.max_rows", 6)
+```
+
+### Part 1: Data Preparation
+
+1. Load the cancer death rates dataset
+2. Load and prepare the state demographics dataset:
+  - Extract state populations into a separate table
+  - Convert raw demographic counts to rates per 1000 people
+3. Load the BLS regions dataset
+4. Load and prepare the social determinants dataset:
+  - Merge with state population data
+  - Convert raw counts to rates per 1000 people
+  - Pivot the data frame to have variables as columns and states as rows
+
+Notes:
+  - Use pandas
+  - See Ch. 7 for an example
+
+```{python}
+#1. Cancer Data
+cancer_data = pd.read_csv("cancer_deaths.csv")
+cancer_data.head()
+```
+
+```{python}
+# 2. State Demographic per 1000
+state_demographics = pd.read_csv("state_demographics.csv")
+
+display(state_demographics)
+
+state_demographics_numeric_cols = state_demographics.columns.drop("State")
+state_demographics_per_1000 = state_demographics[state_demographics_numeric_cols]
+state_demographics_per_1000 = state_demographics_per_1000.div(
+    state_demographics_per_1000["State Demographics.Population"] / 1000, axis=0
+)
+state_demographics_per_1000["State"] = state_demographics[["State"]]
+state_demographics_per_1000
+```
+
+> RYAN: Cool use of the `div()` function there!
+> RYAN: It's not super serious, but your `State Demographics.Population` is now all 1000 in the resulting table.
+
+```{python}
+#3. bls_regions
+bls_regions = pd.read_csv("bls_regions.csv")
+bls_regions.head()
+```
+
+```{python}
+# 4. social_determinants
+social_determinants = pd.read_csv("social_determinants.csv")
+
+pivot_df = social_determinants.pivot_table(
+    index="State", columns="Variable", fill_value=0
+)
+pivot_df = pivot_df.reset_index()
+pivot_df.head()
+columns = []
+for row in pivot_df.columns:
+    if row[1] != "":
+        columns.append(row[1])
+    else:
+        columns.append(row[0])
+
+pivot_df.columns = columns
+
+state_pop = state_demographics[["State", "State Demographics.Population"]]
+merge_pop_state_demo = pd.merge(state_pop, pivot_df, on="State", how="left")
+
+state_demographics_numeric_cols = merge_pop_state_demo.columns.drop("State")
+
+merge_pop_state_demo_per_1000 = merge_pop_state_demo[
+    state_demographics_numeric_cols
+].div(merge_pop_state_demo["State Demographics.Population"] / 1000, axis=0)
+
+merge_pop_state_demo_per_1000["State"] = merge_pop_state_demo["State"]
+
+merge_df = pd.merge(
+    state_demographics_per_1000, merge_pop_state_demo_per_1000, on="State", how="left"
+)
+
+merge_df.head()
+```
+
+> RYAN: There's a lot going on here! I would probably suggest simpler, more explicit code where possible, but your `merge_df` does have the correct data at least, so I think it will be fine in the remaining tasks.
+
+### Part 2: Data Exploration
+
+#### Examine Predictors By Themselves
+
+1. Merge state demographics, state regions, and social determinants data into a single data frame called `predictors`.  You will need to chain together multiple `merge()` calls.  Use a `left` join to ensure that all states remain in the resulting data frame.
+
+```{python}
+predictors = pd.merge(merge_df, bls_regions, on = 'State', how = 'left' )
+
+predictors.head()
+```
+
+
+2. Create a correlation heatmap (`clustermap()`) to explore relationships between predictors
+
+
+Notes:
+  - Use seaborn's `clustermap()` for the heatmap
+  - See Ch. 7 for an example of this
+
+```{python}
+#before Revision:
+numeric_data = predictors.select_dtypes(include = 'number')
+
+numeric_data.corr()
+
+sns.clustermap(numeric_data.corr())
+```
+```{python}
+#Revised(referd from chapter 7 )
+numeric_data = predictors.select_dtypes(include='number')
+correlation_matrix = numeric_data.corr()
+
+sns.clustermap(
+    correlation_matrix,
+    cmap="coolwarm",
+    center=0,
+    figsize=(10, 10),
+    cbar_kws={"label": "Correlation"}
+)
+```
+
+> RYAN: Not bad, but you should select a diverging color map and then center it at 0, since it's correlation and can run from -1 to 1. (Needs revision -- See Ch. 7)
+> RYAN: Your color scale is overlapping the dendrogram. You don't need to fix this for this assignment, but you should learn to adjust it if you use seaborn in your future job. (See Ch. 7)
+
+#### Examine Cancer Death Rates & Predictors
+
+1. Join the cancer deaths data frame to the predictors data frame (use a `left` join again) called `cancer`
+2. Generate a correlation matrix from the `cancer` data frame
+  - This will give you a square matrix, which you need to filter as follows:
+    - Keep `Cancer Death Rate.Total`, `Cancer Death Rate.Breast`, `Cancer Death Rate.Colorectal`, `Cancer Death Rate.Lung` as columns
+    - Remove those same four variables from the rows
+    - Run the correlation heatmap on the resulting non-square correlation matrix
+
+Notes:
+  - Use seaborn's `clustermap()` for the heatmap
+  - See Ch. 7 for an example of this (there is an almost identical example for the filtering in that chapter)
+
+```{python}
+# 1. join cancer and predictor
+cancer = pd.merge(cancer_data, predictors, on="State", how="left")
+cancer = cancer.drop(
+    columns=["State Demographics.Population_x", "State Demographics.Population_y"]
+)
+
+# 2.1 Generate a correlation matrix from the `cancer` data frame
+selected_cols = [
+    "Cancer Death Rate.Total",
+    "Cancer Death Rate.Breast",
+    "Cancer Death Rate.Colorectal",
+    "Cancer Death Rate.Lung",
+]
+filtered_df = cancer[selected_cols]
+filtered_df
+```
+
+```{python}
+# Before Revision:
+# 2.2 Remove those same four variables from the rows
+other_cols_df = cancer.drop(columns=selected_cols)
+
+numeric_other_cols_df = other_cols_df.select_dtypes(include="number")
+
+# 2.3 Correlate other variables (rows) with selected cancer columns (columns)
+non_square_corr_df = pd.DataFrame()
+
+for col in selected_cols:
+    non_square_corr_df[col] = numeric_other_cols_df.corrwith(filtered_df[col])
+
+# 2.4 : Now plot using seaborn's clustermap
+sns.clustermap(non_square_corr_df, cmap="coolwarm", annot=True, figsize=(10, 12))
+```
+
+```{python}
+# 2.4 Plot using seaborn's clustermap (revised as per Chapter 7)
+sns.clustermap(
+    non_square_corr_df,
+    method="complete",                 # linkage method for  clustering
+    cmap="icefire",                    # diverging color map (Chapter 7)
+    vmin=-1,                           # set min color scale to -1
+    vmax=1,                            # set max color scale to +1
+    annot=True,                        # show values in the heatmap
+    figsize=(12, 12),                  # figure size similar to Chapter 7
+    xticklabels=True,                 
+    yticklabels=True,
+    cbar_kws={                         # color bar customization
+        "label": "Correlation",
+        "location": "bottom"
+    },
+    cbar_pos=(0.65, 0.20, 0.25, 0.14)  # adjust color bar to avoid overlap
+)
+
+```
+
+> RYAN: Your color scale is not centered on zero. (Needs revision -- see Ch. 7)
+> RYAN: Your color scale is overlapping the dendrogram. You don't need to fix this for this assignment, but you should learn to adjust it if you use seaborn in your future job. (See Ch. 7)
+> RYAN: I like the annotations here!
+> RYAN: This way works fine, but if you want a challenge there is a way to do this without a for-loop. You don't need to revise this part, but see Ch. 7 if you're interested.
+
+
+```{python}
+# referred from chapter 7 example:
+# Draw the clustered heatmap
+sns.clustermap(
+    non_square_corr_df,
+    # Specify the complete linkage for calculating clusters
+    method="complete",
+    # The relative space the dendrograms will occupy
+    dendrogram_ratio=0.05,
+    # Use the "icefire" diverging palette
+    cmap="icefire",
+    # Make sure the min color value occurs at -1
+    vmin=-1,
+    # Make sure the max color value occurs at 1
+    vmax=1,
+    figsize=(12, 12),
+    # Remove the x-axis tick labels
+    xticklabels=True,
+    # Remove the y-axis tick labels
+    yticklabels=True,
+    # Set the options for the color palette legend
+    cbar_kws={
+        "label": "Correlation",  # Set the label for the color palette legend
+        "location": "bottom",  # Set the location of the color palette legend
+    },
+    # Set the location for the color palette legend
+    cbar_pos=(
+        0.65,  # Distance from the left
+        0.20,  # Distance from the bottom
+        0.25,  # Width
+        0.14,  # Height
+    ),
+)
+```
+
+```{python}
+
+cancer.head()
+```
+
+
+### Part 3: Statistical Testing
+
+1. Analyze cancer death rates by region
+  - Perform an ANOVA test to determine if there are significant differences between regions
+  - If there is a significant difference, conduct Tukey's HSD post-hoc test to identify which specific regions differ
+
+Notes:
+  - Use SciPy for the ANOVA
+  - Use statsmodels for the Tukey's HSD
+  - See Ch. 8 for example code
+
+```{python}
+# 1.1 Perform an ANOVA test  referred from chapter 8 example
+
+deaths = [
+    cancer.query(f"Region == '{region}'")["Cancer Death Rate.Total"]
+    for region in cancer["Region"].dropna().unique()
+]
+
+# Perform a one-way ANOVA test using the deaths data from all regions
+# - The * operator unpacks the deaths list so each Series becomes a separate argument
+# - stats.f_oneway compares means of two or more independent samples to determine if they're significantly different
+result = stats.f_oneway(*deaths)
+
+# Print the results of the ANOVA test
+# - The :.1f formats the F statistic to 1 decimal place
+# - The :.1e formats the p-value in scientific notation with 1 decimal place
+print(f"F stat: {result.statistic:.1f}, p-value: {result.pvalue:.1e}")
+```
+
+> RYAN: Thank you for using the example code from the book!!!
+
+```{python}
+# Perform one-way ANOVA
+f_stat, p_value = stats.f_oneway(*deaths)
+
+print(f"F-statistic: {f_stat}")
+print(f"P-value: {p_value}")
+
+if p_value < 0.05:
+    print("Significant differences exist between regions!")
+else:
+    print("No significant differences between regions.")
+```
+
+> RYAN: Good!
+
+```{python}
+# Before revision:
+#1.2 Since significant difference was found between regions performing tukey test
+# Perform Tukey's HSD (Honest Significant Difference) test on the death data
+# This test compares all possible pairs of regions to find significant differences
+result = stats.tukey_hsd(*deaths)
+
+# Generate 95% confidence intervals for the differences between means
+confidence_interval = result.confidence_interval(0.95)
+
+# Get the list of region names from the REGIONS dictionary
+regions = list(cancer['Region'].dropna().unique())
+
+# Create an empty list to store the results for each pair of regions
+rows = []
+
+# Loop through all pairs of regions using numpy's ndenumerate to get indices and p-values
+for (i, j), p_value in np.ndenumerate(result.pvalue):
+    # Skip comparing a region to itself (i.e., the diagonal elements)
+    if i != j:
+        # Create a dictionary with all the information for this pair of regions
+        row = {
+            "Region 1": regions[i],
+            "Region 2": regions[j],
+            # Create a label for the pair
+            "Pair": regions[i] + "-" + regions[j],
+            # The mean difference between regions
+            "Difference in Means": result.statistic[i, j],
+            "p-value": p_value,
+            "Significant?": p_value < 0.05,
+            # Lower bound of confidence interval
+            "CI Low": confidence_interval.low[i, j],
+            # Upper bound of confidence interval
+            "CI High": confidence_interval.high[i, j],
+        }
+
+        # Add this pair's results to our list
+        rows.append(row)
+
+# Convert the list of dictionaries to a pandas DataFrame
+# Sort by the difference in means and reset the index
+tukey_df = pd.DataFrame(rows).sort_values("Difference in Means").reset_index()
+tukey_df  # Display the DataFrame
+
+# Create a categorical plot using seaborn
+# This will show the difference in means for each pair of regions
+facet_grid = sns.catplot(
+    tukey_df,
+    y="Pair",
+    x="Difference in Means",
+    hue="Significant?",
+    height=7,
+    aspect=0.8,
+)
+
+# Get the current axis object to add more elements to the plot
+# - 'ax' is a common abbreviation you will see when using matplotlib
+ax = facet_grid.facet_axis(0, 0)
+
+# Add confidence interval lines for each pair
+for idx, row in tukey_df.iterrows():
+    # Plot a horizontal line for each confidence interval
+    ax.plot([row["CI Low"], row["CI High"]], [idx, idx], color="#333333", linewidth=1)
+
+# Add a vertical line at x=0
+# This helps visualize which differences are positive vs. negative
+# If a confidence interval crosses this line, the difference is not significant
+ax.axvline(0, linestyle="--", color="#BBBBBB")
+```
+
+```{python}
+# Revised:
+# 1.2 Since significant difference was found between regions, perform Tukey's HSD using statsmodels
+from statsmodels.stats.multicomp import pairwise_tukeyhsd
+
+# Create a DataFrame with cancer death rates and region
+tukey_data = cancer[["Cancer Death Rate.Total", "Region"]].dropna()
+
+# Perform Tukey's HSD test
+tukey_result = pairwise_tukeyhsd(
+    endog=tukey_data["Cancer Death Rate.Total"],
+    groups=tukey_data["Region"],
+    alpha=0.05
+)
+# Print the results
+print(tukey_result)
+# Plot the results
+tukey_result.plot_simultaneous()
+```
+
+> RYAN: Good work adapting the book code, but could you try running Tukey's HSD using the statsmodels? (Needs revision)
+
+
+### Part 4: Principal Components Analysis (PCA)
+
+1. Perform Principal Component Analysis (PCA):
+  - Prepare the data by dropping non-numeric columns
+  - Run PCA with standardization
+  - Create a scatter plot of the first two principal components, colored by region
+
+Notes:
+  - Use statsmodels for the PCA
+  - Use seaborn for the plot
+  - See Ch. 8 for example code for both the PCA and the plot function
+
+```{python}
+#4.1 Drop non numeric cols
+numeric_cancer = cancer.select_dtypes(include='number')
+result = PCA(
+    # The data to perform PCA on - our iris dataset without the 'Species' column
+    # We're only using the numeric feature columns
+    numeric_cancer ,
+    # demean=True means that the mean will be subtracted from each feature
+    # This centers the data around zero
+    # R's `prcomp()` calls this parameter "center"
+    demean=True,
+    # standardize=False means that we are NOT scaling each feature to have unit variance
+    # If True, each feature would be divided by its standard deviation
+    # R's `prcomp()` would use both center = TRUE and scale. = TRUE for standardization
+    standardize=True,
+    # We won't get into the math behind this parameter.  Just know that setting it to
+    # False is the more typical use case for our purposes.
+    normalize=False,
+    # ncomp=2 specifies that we want to keep only the first 2 principal components
+    # These will be the 2 directions that capture the most variance in the data
+    ncomp=2,
+)
+print(result)
+```
+
+
+```{python}
+# Prepare the data for plotting
+plot_data = (
+    result.scores.rename(
+        columns={
+            # Rename the first principal component for better readability
+            "comp_0": "PC 1",
+            # Rename the second principal component for better readability
+            "comp_1": "PC 2",
+        }
+    )
+    # Add the Species column from the original dataset for coloring points
+    .assign(Region=cancer['Region'])
+)
+
+# Create a scatter plot using seaborn
+# - relplot creates a relational plot (scatter plot in this case)
+# - x and y specify which columns to use for the x and y axes
+#   (the first two principal components)
+# - hue colors the points based on the Species column
+sns.relplot(plot_data, x="PC 1", y="PC 2", hue="Region")
+```
+
+> RYAN: Again, good job using the book code as an example!
+
+
+### Part 5: Interpretation
+
+This is an assignment, not a miniproject, so you only have to write a single sentence for these three items.  E.g., "the p-value for the ANOVA was 0.12 so we do not reject the null hypothesis", or, "strong trends in the PCA plot were seen: states grouped by BLS region", that sort of thing.
+
+1. Comment on the correlation patterns you observe in the heatmap
+- The heatmap shows that cancer death rates — especially "Cancer Death Rate.Total," "Cancer Death Rate.Lung," "Cancer Death Rate.Breast," and "Cancer Death Rate.Colorectal" — are positively correlated with "Population.65 and Older," "Adult Smokers," "Adult Tried to Quit," and "Under 66 Years With a Disability." Negative correlations are seen with "Education.Bachelor’s Degree or Higher," "Income.Per Capita Income," and "Healthy Weight (BMI 18.5 to <25)," suggesting that higher education, income, and healthier weight are associated with lower cancer death rates.
+
+2. Interpret the results of the ANOVA and Tukey's HSD tests
+- The one-way ANOVA test for "Cancer Death Rate.Total" showed a statistically significant difference across regions (p = 0.0063) but it did not tell anything about which regions have the difference in the death rate.
+ Based on the Tukey’s HSD plot, the "West-Southeast" pair is the only comparison that shows a statistically significant difference, as indicated by the orange dot. All other regional pairs were not statistically significant, suggesting that cancer death rates are mostly similar across regions except between the West and Southeast.
+
+3. Analyze the PCA results and discuss any patterns observed
+- States from the Southeast and Southwest are mostly on the left side (negative side of PC1), meaning they have similar characteristics captured by PC1.
+
+States from the West and Mountain-Plains are more on the right side (positive side of PC1), meaning they share a different set of characteristics.
+
+Northeast and Mid-Atlantic states are spread out but tend to be higher along PC2, meaning they differ from others in a different way (captured by PC2).
+
+There is no perfect separation — different regions overlap a little — but some grouping trends are visible.
+
+> RYAN: Good!
